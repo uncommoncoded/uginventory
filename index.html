@@ -795,7 +795,7 @@ views.home = () => {
   <div class="section-title">More</div>
   ${homeCard({ href: '#/sheets', title: 'Order Sheets', sub: openSheets ? `${openSheets} open` : 'No open sheets', icon: '📋' })}
   ${homeCard({ href: '#/history', title: 'History', sub: S.records.length ? `${S.records.length} saved ${S.records.length === 1 ? 'count' : 'counts'} · monthly summary` : 'Counts are saved here when you finish one', icon: '🕘' })}
-  ${homeCard({ href: '#/pars', title: 'Edit Pars', sub: 'Set pars and units quickly, one distributor at a time', icon: '🎯' })}
+  ${homeCard({ href: '#/pars', title: 'Pars Sheet', sub: 'Spreadsheet view: sort, filter and edit pars', icon: '🎯' })}
   ${homeCard({ href: '#/items', title: 'All Items', sub: 'Add, edit and organize your items', icon: '🗂️' })}`;
 };
 actions.hideInstall = () => { S.prefs.hideInstall = true; save(); rerender(); };
@@ -1060,39 +1060,78 @@ actions.bulkMenu = () => {
 };
 function endBulk() { ui.selection = new Set(); ui.selecting = false; save(); rerender(); }
 
-// ---------- QUICK PARS ----------
-function parList() {
-  const d = ui.parDist;
-  let items = activeItems().filter(i => d === '__all' || i.supplier === d);
-  const q = (ui.parSearch || '').toLowerCase().trim();
-  if (q) items = items.filter(i => i.name.toLowerCase().includes(q));
-  if (!items.length) return '<div class="card empty">No items.</div>';
-  return sortedAreas().map(a => {
-    const rows = sortItems(items.filter(i => i.areaId === a.id), 'custom');
-    if (!rows.length) return '';
-    return `<div class="area-title">${esc(a.name)}</div><div class="card list">${rows.map(i => `
-      <div class="row" style="display:flex;align-items:center;gap:10px;padding:8px 14px">
-        <div class="grow" style="min-width:0"><div style="font-weight:600">${esc(i.name)}</div>${d === '__all' && i.supplier ? `<div class="muted" style="font-size:13px">${esc(i.supplier)}</div>` : ''}</div>
-        ${numBox(i.par, { kind: 'parEdit', id: i.id, blank: !i.par })}
-        <input class="unit-in" type="text" value="${esc(i.unit)}" placeholder="unit" autocomplete="off" autocapitalize="off" data-unit-id="${i.id}" style="width:96px;font:inherit;padding:10px;border:1px solid var(--line,#ddd);border-radius:10px;background:transparent;color:inherit">
-      </div>`).join('')}</div>`;
-  }).join('');
+// ---------- PARS SHEET (spreadsheet-style grid) ----------
+const PT = { sort: 'dist', dir: 1, f: { name: '', dist: '', area: '', unit: '', par: '' } };
+const PT_COLS = [['dist', 'Distributor'], ['area', 'Area'], ['name', 'Item'], ['par', 'Par'], ['unit', 'Unit']];
+function ptRows() {
+  const f = PT.f, q = (x, t) => !t || String(x).toLowerCase().includes(t.toLowerCase().trim());
+  const areaOrder = Object.fromEntries(S.areas.map(a => [a.id, a.sort]));
+  const areaName = i => (areaById(i.areaId) || {}).name || '';
+  let rows = activeItems().filter(i => q(i.name, f.name) && (!f.dist || (f.dist === '__none' ? !i.supplier : i.supplier === f.dist))
+    && (!f.area || i.areaId === f.area) && q(i.unit, f.unit) && (!f.par || (f.par === 'blank' ? !i.par : !!i.par)));
+  const key = { dist: i => i.supplier.toLowerCase(), area: i => areaName(i).toLowerCase(), name: i => i.name.toLowerCase(), par: i => i.par, unit: i => (i.unit || '').toLowerCase() }[PT.sort];
+  rows.sort((a, b) => {
+    const x = key(a), y = key(b);
+    let c = x < y ? -1 : x > y ? 1 : 0;
+    if (c) return c * PT.dir;
+    if (PT.sort === 'dist') { c = (areaOrder[a.areaId] || 0) - (areaOrder[b.areaId] || 0); if (c) return c * PT.dir; }
+    return cmp(a.name, b.name);
+  });
+  return rows;
 }
-views.pars = () => {
-  if (ui.parDist === undefined || (ui.parDist !== '__all' && !distributorNames().includes(ui.parDist) && ui.parDist !== '')) ui.parDist = distributorNames()[0] || '__all';
+const ptInput = 'width:100%;font:inherit;padding:9px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;box-sizing:border-box';
+function ptBody() {
+  const rows = ptRows(), dists = distributorNames();
+  const cnt = $('#ptCount'); if (cnt) cnt.textContent = `${rows.length} of ${activeItems().length} items`;
+  if (!rows.length) return '<tr><td colspan="5" class="muted" style="padding:24px;text-align:center">No items match these filters.</td></tr>';
+  return rows.map(i => `<tr data-pt-row="${i.id}">
+    <td><select data-pt="dist" data-id="${i.id}" style="${ptInput}"><option value="" ${i.supplier ? '' : 'selected'}>—</option>${dists.map(d => `<option ${d === i.supplier ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></td>
+    <td><select data-pt="area" data-id="${i.id}" style="${ptInput}">${sortedAreas().map(a => `<option value="${a.id}" ${a.id === i.areaId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></td>
+    <td><input data-pt="name" data-id="${i.id}" value="${esc(i.name)}" autocomplete="off" style="${ptInput};font-weight:600"></td>
+    <td class="ptpar">${numBox(i.par, { kind: 'parEdit', id: i.id, small: true, blank: !i.par })}</td>
+    <td><input data-pt="unit" data-id="${i.id}" value="${esc(i.unit)}" placeholder="unit" autocomplete="off" autocapitalize="off" style="${ptInput}"></td></tr>`).join('');
+}
+function ptHead() {
   const dists = distributorNames();
-  return `${topbar('Edit Pars', { back: '#/', backLabel: 'Home' })}
-  <div class="banner">Type a par and press Return to jump to the next one. Unit is optional.</div>
-  <div class="toolrow"><input class="search" type="search" placeholder="Search items" value="${esc(ui.parSearch || '')}" oninput="actions.parSearch(this.value)"></div>
-  <div class="toolrow"><select class="select grow" style="max-width:none" onchange="actions.parDist(this.value)"><option value="__all">All distributors</option>${dists.map(n => `<option value="${esc(n)}" ${ui.parDist === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
-  <div id="parList">${parList()}</div><div style="height:40px"></div>`;
-};
+  const th = ([k, l]) => `<th style="text-align:left;padding:10px 8px;cursor:pointer;user-select:none;white-space:nowrap" data-act="ptSort" data-k="${k}">${l} <span style="opacity:${PT.sort === k ? 1 : .25}">${PT.sort === k && PT.dir < 0 ? '▼' : '▲'}</span></th>`;
+  const fi = 'width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit';
+  return `<tr>${PT_COLS.map(th).join('')}</tr><tr class="ptf">
+    <td><select style="${fi}" onchange="actions.ptFilter('dist',this.value)"><option value="">All</option>${dists.map(d => `<option value="${esc(d)}" ${PT.f.dist === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}<option value="__none" ${PT.f.dist === '__none' ? 'selected' : ''}>(none)</option></select></td>
+    <td><select style="${fi}" onchange="actions.ptFilter('area',this.value)"><option value="">All</option>${sortedAreas().map(a => `<option value="${a.id}" ${PT.f.area === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></td>
+    <td><input style="${fi}" type="search" placeholder="Filter…" value="${esc(PT.f.name)}" oninput="actions.ptFilter('name',this.value)"></td>
+    <td><select style="${fi}" onchange="actions.ptFilter('par',this.value)"><option value="">All</option><option value="blank" ${PT.f.par === 'blank' ? 'selected' : ''}>No par yet</option><option value="set" ${PT.f.par === 'set' ? 'selected' : ''}>Has par</option></select></td>
+    <td><input style="${fi}" type="search" placeholder="Filter…" value="${esc(PT.f.unit)}" oninput="actions.ptFilter('unit',this.value)"></td></tr>`;
+}
+views.pars = () => `${topbar('Pars Sheet', { back: '#/', backLabel: 'Home' })}
+  <div style="position:relative;left:50%;transform:translateX(-50%);width:min(1100px,calc(100vw - 20px))">
+  <div class="row" style="display:flex;justify-content:space-between;align-items:center;margin:4px 4px 8px"><span class="muted" id="ptCount"></span>
+    <button class="btn sm" data-act="ptClear">Clear filters</button></div>
+  <div class="card" style="overflow:auto;max-height:calc(100vh - 150px);max-height:calc(100dvh - 150px)">
+  <table id="ptTable" style="border-collapse:collapse;width:100%;min-width:640px"><thead id="ptHead" style="position:sticky;top:0;background:var(--card);z-index:2;box-shadow:0 1px 0 var(--line)">${ptHead()}</thead>
+  <tbody id="ptBody">${ptBody()}</tbody></table></div></div>`;
+actions.ptSort = d => { if (PT.sort === d.k) PT.dir = -PT.dir; else { PT.sort = d.k; PT.dir = 1; } $('#ptHead').innerHTML = ptHead(); $('#ptBody').innerHTML = ptBody(); };
+actions.ptFilter = (k, v) => { PT.f[k] = v; $('#ptBody').innerHTML = ptBody(); };
+actions.ptClear = () => { PT.f = { name: '', dist: '', area: '', unit: '', par: '' }; $('#ptHead').innerHTML = ptHead(); $('#ptBody').innerHTML = ptBody(); };
 numHandlers.parEdit = (input, v) => { const it = itemById(input.dataset.id); if (it) { it.par = v; save(); } };
-actions.parSearch = v => { ui.parSearch = v; const el = $('#parList'); if (el) el.innerHTML = parList(); };
-actions.parDist = v => { ui.parDist = v; ui.parSearch = ''; rerender(); };
 document.addEventListener('input', e => {
+  const i = e.target, k = i.dataset && i.dataset.pt; if (!k) return;
+  const it = itemById(i.dataset.id); if (!it) return;
+  if (k === 'name') it.name = i.value; else if (k === 'unit') it.unit = i.value.trim();
+  save();
+});
+document.addEventListener('change', e => {
+  const i = e.target, k = i.dataset && i.dataset.pt; if (!k || (k !== 'dist' && k !== 'area')) return;
+  const it = itemById(i.dataset.id); if (!it) return;
+  if (k === 'dist') it.supplier = i.value; else it.areaId = i.value;
+  save();
+});
+document.addEventListener('keydown', e => {
   const i = e.target;
-  if (i.matches && i.matches('input.unit-in')) { const it = itemById(i.dataset.unitId); if (it) { it.unit = i.value.trim(); save(); } }
+  if (e.key === 'Enter' && i.dataset && (i.dataset.pt === 'name' || i.dataset.pt === 'unit')) {
+    e.preventDefault();
+    const col = $$(`input[data-pt="${i.dataset.pt}"]`); const n = col[col.indexOf(i) + 1];
+    if (n) { n.focus(); n.select(); n.scrollIntoView({ block: 'nearest' }); } else i.blur();
+  }
 });
 
 // ---------- ITEM FORM ----------
