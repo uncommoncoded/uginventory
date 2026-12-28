@@ -193,6 +193,9 @@ body.nostep .stepbtn{display:none}
 }
 @media (prefers-reduced-motion:reduce){.sheet{animation:none}}
 
+#gBody tr+tr td{border-top:1px solid var(--line)}#gBody td{padding:4px 6px;vertical-align:middle}#gBody tr.done td .nm,#gBody tr.done td:nth-child(2){text-decoration:line-through;color:var(--muted)}#gBody tr.low td{background:color-mix(in srgb,var(--danger) 9%,transparent)}
+#gTable .numbox{margin:-2px 0}#gTable select{appearance:auto}
+
 </style>
 </head>
 <body class="lower">
@@ -795,7 +798,6 @@ views.home = () => {
   <div class="section-title">More</div>
   ${homeCard({ href: '#/sheets', title: 'Order Sheets', sub: openSheets ? `${openSheets} open` : 'No open sheets', icon: '📋' })}
   ${homeCard({ href: '#/history', title: 'History', sub: S.records.length ? `${S.records.length} saved ${S.records.length === 1 ? 'count' : 'counts'} · monthly summary` : 'Counts are saved here when you finish one', icon: '🕘' })}
-  ${homeCard({ href: '#/pars', title: 'Pars Sheet', sub: 'Spreadsheet view: sort, filter and edit pars', icon: '🎯' })}
   ${homeCard({ href: '#/items', title: 'All Items', sub: 'Add, edit and organize your items', icon: '🗂️' })}`;
 };
 actions.hideInstall = () => { S.prefs.hideInstall = true; save(); rerender(); };
@@ -880,6 +882,7 @@ function updateRowMeta(it) {
     const start = S.countStart[r.arg] || 0;
     const counted = start > 0 && wasCounted(it, start);
     if (chk) { chk.classList.toggle('on', counted); chk.textContent = counted ? '✓' : '○'; }
+    const stt = $('.stat', row); if (stt) stt.innerHTML = statHTML(it);
   }
   const prog = $('#progress');
   if (prog && r.name === 'count') prog.innerHTML = progressHTML(progressInfo(r.arg));
@@ -986,7 +989,7 @@ function manageList() {
   if (!html) html = `<div class="card empty">Nothing matches.</div>`;
   return html;
 }
-views.items = () => {
+const viewItemsList = () => {
   const dists = distributorNames();
   const hasUn = S.items.some(i => !i.supplier);
   const bar = ui.selecting ? `<div class="bottombar"><div>
@@ -1060,79 +1063,6 @@ actions.bulkMenu = () => {
 };
 function endBulk() { ui.selection = new Set(); ui.selecting = false; save(); rerender(); }
 
-// ---------- PARS SHEET (spreadsheet-style grid) ----------
-const PT = { sort: 'dist', dir: 1, f: { name: '', dist: '', area: '', unit: '', par: '' } };
-const PT_COLS = [['dist', 'Distributor'], ['area', 'Area'], ['name', 'Item'], ['par', 'Par'], ['unit', 'Unit']];
-function ptRows() {
-  const f = PT.f, q = (x, t) => !t || String(x).toLowerCase().includes(t.toLowerCase().trim());
-  const areaOrder = Object.fromEntries(S.areas.map(a => [a.id, a.sort]));
-  const areaName = i => (areaById(i.areaId) || {}).name || '';
-  let rows = activeItems().filter(i => q(i.name, f.name) && (!f.dist || (f.dist === '__none' ? !i.supplier : i.supplier === f.dist))
-    && (!f.area || i.areaId === f.area) && q(i.unit, f.unit) && (!f.par || (f.par === 'blank' ? !i.par : !!i.par)));
-  const key = { dist: i => i.supplier.toLowerCase(), area: i => areaName(i).toLowerCase(), name: i => i.name.toLowerCase(), par: i => i.par, unit: i => (i.unit || '').toLowerCase() }[PT.sort];
-  rows.sort((a, b) => {
-    const x = key(a), y = key(b);
-    let c = x < y ? -1 : x > y ? 1 : 0;
-    if (c) return c * PT.dir;
-    if (PT.sort === 'dist') { c = (areaOrder[a.areaId] || 0) - (areaOrder[b.areaId] || 0); if (c) return c * PT.dir; }
-    return cmp(a.name, b.name);
-  });
-  return rows;
-}
-const ptInput = 'width:100%;font:inherit;padding:9px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;box-sizing:border-box';
-function ptBody() {
-  const rows = ptRows(), dists = distributorNames();
-  const cnt = $('#ptCount'); if (cnt) cnt.textContent = `${rows.length} of ${activeItems().length} items`;
-  if (!rows.length) return '<tr><td colspan="5" class="muted" style="padding:24px;text-align:center">No items match these filters.</td></tr>';
-  return rows.map(i => `<tr data-pt-row="${i.id}">
-    <td><select data-pt="dist" data-id="${i.id}" style="${ptInput}"><option value="" ${i.supplier ? '' : 'selected'}>—</option>${dists.map(d => `<option ${d === i.supplier ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select></td>
-    <td><select data-pt="area" data-id="${i.id}" style="${ptInput}">${sortedAreas().map(a => `<option value="${a.id}" ${a.id === i.areaId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></td>
-    <td><input data-pt="name" data-id="${i.id}" value="${esc(i.name)}" autocomplete="off" style="${ptInput};font-weight:600"></td>
-    <td class="ptpar">${numBox(i.par, { kind: 'parEdit', id: i.id, small: true, blank: !i.par })}</td>
-    <td><input data-pt="unit" data-id="${i.id}" value="${esc(i.unit)}" placeholder="unit" autocomplete="off" autocapitalize="off" style="${ptInput}"></td></tr>`).join('');
-}
-function ptHead() {
-  const dists = distributorNames();
-  const th = ([k, l]) => `<th style="text-align:left;padding:10px 8px;cursor:pointer;user-select:none;white-space:nowrap" data-act="ptSort" data-k="${k}">${l} <span style="opacity:${PT.sort === k ? 1 : .25}">${PT.sort === k && PT.dir < 0 ? '▼' : '▲'}</span></th>`;
-  const fi = 'width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit';
-  return `<tr>${PT_COLS.map(th).join('')}</tr><tr class="ptf">
-    <td><select style="${fi}" onchange="actions.ptFilter('dist',this.value)"><option value="">All</option>${dists.map(d => `<option value="${esc(d)}" ${PT.f.dist === d ? 'selected' : ''}>${esc(d)}</option>`).join('')}<option value="__none" ${PT.f.dist === '__none' ? 'selected' : ''}>(none)</option></select></td>
-    <td><select style="${fi}" onchange="actions.ptFilter('area',this.value)"><option value="">All</option>${sortedAreas().map(a => `<option value="${a.id}" ${PT.f.area === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></td>
-    <td><input style="${fi}" type="search" placeholder="Filter…" value="${esc(PT.f.name)}" oninput="actions.ptFilter('name',this.value)"></td>
-    <td><select style="${fi}" onchange="actions.ptFilter('par',this.value)"><option value="">All</option><option value="blank" ${PT.f.par === 'blank' ? 'selected' : ''}>No par yet</option><option value="set" ${PT.f.par === 'set' ? 'selected' : ''}>Has par</option></select></td>
-    <td><input style="${fi}" type="search" placeholder="Filter…" value="${esc(PT.f.unit)}" oninput="actions.ptFilter('unit',this.value)"></td></tr>`;
-}
-views.pars = () => `${topbar('Pars Sheet', { back: '#/', backLabel: 'Home' })}
-  <div style="position:relative;left:50%;transform:translateX(-50%);width:min(1100px,calc(100vw - 20px))">
-  <div class="row" style="display:flex;justify-content:space-between;align-items:center;margin:4px 4px 8px"><span class="muted" id="ptCount"></span>
-    <button class="btn sm" data-act="ptClear">Clear filters</button></div>
-  <div class="card" style="overflow:auto;max-height:calc(100vh - 150px);max-height:calc(100dvh - 150px)">
-  <table id="ptTable" style="border-collapse:collapse;width:100%;min-width:640px"><thead id="ptHead" style="position:sticky;top:0;background:var(--card);z-index:2;box-shadow:0 1px 0 var(--line)">${ptHead()}</thead>
-  <tbody id="ptBody">${ptBody()}</tbody></table></div></div>`;
-actions.ptSort = d => { if (PT.sort === d.k) PT.dir = -PT.dir; else { PT.sort = d.k; PT.dir = 1; } $('#ptHead').innerHTML = ptHead(); $('#ptBody').innerHTML = ptBody(); };
-actions.ptFilter = (k, v) => { PT.f[k] = v; $('#ptBody').innerHTML = ptBody(); };
-actions.ptClear = () => { PT.f = { name: '', dist: '', area: '', unit: '', par: '' }; $('#ptHead').innerHTML = ptHead(); $('#ptBody').innerHTML = ptBody(); };
-numHandlers.parEdit = (input, v) => { const it = itemById(input.dataset.id); if (it) { it.par = v; save(); } };
-document.addEventListener('input', e => {
-  const i = e.target, k = i.dataset && i.dataset.pt; if (!k) return;
-  const it = itemById(i.dataset.id); if (!it) return;
-  if (k === 'name') it.name = i.value; else if (k === 'unit') it.unit = i.value.trim();
-  save();
-});
-document.addEventListener('change', e => {
-  const i = e.target, k = i.dataset && i.dataset.pt; if (!k || (k !== 'dist' && k !== 'area')) return;
-  const it = itemById(i.dataset.id); if (!it) return;
-  if (k === 'dist') it.supplier = i.value; else it.areaId = i.value;
-  save();
-});
-document.addEventListener('keydown', e => {
-  const i = e.target;
-  if (e.key === 'Enter' && i.dataset && (i.dataset.pt === 'name' || i.dataset.pt === 'unit')) {
-    e.preventDefault();
-    const col = $$(`input[data-pt="${i.dataset.pt}"]`); const n = col[col.indexOf(i) + 1];
-    if (n) { n.focus(); n.select(); n.scrollIntoView({ block: 'nearest' }); } else i.blur();
-  }
-});
 
 // ---------- ITEM FORM ----------
 let draft = null, draftId = null, draftSupplierDefault = '';
@@ -1419,7 +1349,7 @@ numHandlers.lineQty = (input, v) => {
   const s = S.sheets.find(x => x.id === sid), l = s && s.lines.find(x => x.id === lid); if (!l) return;
   l.qty = v; save();
   const d = $(`[data-detail="${l.id}"]`); if (d) d.textContent = lineDetail(l);
-  const u = input.closest('.line').querySelector('.unit'); if (u) u.textContent = plural(l.unit, v);
+  const u = input.closest('tr').querySelector('.unit'); if (u) u.textContent = plural(l.unit, v);
 };
 actions.toggleLine = d => { const s = S.sheets.find(x => x.id === d.s), l = s.lines.find(x => x.id === d.id); l.entered = !l.entered; save(); rerender(); };
 actions.delLine = d => { const s = S.sheets.find(x => x.id === d.s); s.lines = s.lines.filter(x => x.id !== d.id); save(); rerender(); };
@@ -1556,6 +1486,166 @@ function applyPrefs() {
 })();
 
 const STARTER_CSV = "name,unit,distributor,storage area,par,product type,brand,full name,item number,units per case,count by,order by,notes\nChoc chip,,UG Central Order,Cookies,,,,,,,,,\nOatmeal,,UG Central Order,Cookies,,,,,,,,,\nChoc pb,,UG Central Order,Cookies,,,,,,,,,\nCream,,UG Central Order,Cookies,,,,,,,,,\nSugar,,UG Central Order,Cookies,,,,,,,,,\nSeasonal Cookie (2),,UG Central Order,Cookies,,,,,,,,,\nMacaroons,,UG Central Order,Desserts TOGA,,,,,,,,,\nBiscotti,,UG Central Order,Desserts TOGA,,,,,,,,,\nBrownie (1),,UG Central Order,Desserts TOGA,,,,,,,,,\n1lb [retail] bags (1 full box),,UG Central Order,Dry,,,,,,,,,\n5lb [blends] bags,,UG Central Order,Dry,,,,,,,,,\ntea bags,,UG Central Order,Dry,,,,,,,,,\nsmoothie straws,,UG Central Order,Dry,,,,,,,,,\ngift cards,,UG Central Order,Dry,,,,,,,,,\ngift card envelopes,,UG Central Order,Dry,,,,,,,,,\ncoffee club cards,,UG Central Order,Dry,,,,,,,,,\napple cider,,UG Central Order,Dry,,,,,,,,,\ntshirts (specify size),,UG Central Order,Dry,,,,,,,,,\nhoodies (specify size),,UG Central Order,Dry,,,,,,,,,\nmesh hats,,UG Central Order,Dry,,,,,,,,,\nplastic tumbler,,UG Central Order,Dry,,,,,,,,,\nceramic mug,,UG Central Order,Dry,,,,,,,,,\ncream cheese labels,,UG Central Order,Dry,,,,,,,,,\nairpots,,UG Central Order,Dry,,,,,,,,,\nthermometers (short/long),,UG Central Order,Dry,,,,,,,,,\nwhisks,,UG Central Order,Dry,,,,,,,,,\nmatcha whisks,,UG Central Order,Dry,,,,,,,,,\nAmaretto,,UG Central Order,Flav Juice,,,,,,,,,\nChoc Raspberry,,UG Central Order,Flav Juice,,,,,,,,,\nAlmond,,UG Central Order,Flav Juice,,,,,,,,,\nCaramel Vanilla,,UG Central Order,Flav Juice,,,,,,,,,\nPumpkin Spice,,UG Central Order,Flav Juice,,,,,,,,,\nChocolate,,UG Central Order,Flav Juice,,,,,,,,,\nCocomochanut,,UG Central Order,Flav Juice,,,,,,,,,\nChocolate Mint,,UG Central Order,Flav Juice,,,,,,,,,\nCinnamon Hazelnut,,UG Central Order,Flav Juice,,,,,,,,,\nVanilla,,UG Central Order,Flav Juice,,,,,,,,,\nHazelnut (inch left),,UG Central Order,Flav Juice,,,,,,,,,\nJasmine,,UG Central Order,Tea,,,,,,,,,\nMonk\u2019s Blend,,UG Central Order,Tea,,,,,,,,,\nLucky Dragon,,UG Central Order,Tea,,,,,,,,,\nOrange Echinacea,,UG Central Order,Tea,,,,,,,,,\nPeppermint,,UG Central Order,Tea,,,,,,,,,\nMasala Chai,,UG Central Order,Tea,,,,,,,,,\nEnglish Breakfast,,UG Central Order,Tea,,,,,,,,,\nApricot,,UG Central Order,Tea,,,,,,,,,\nTibetan Raspberry,,UG Central Order,Tea,,,,,,,,,\nMatcha,,UG Central Order,Tea,,,,,,,,,\nEarl Grey,,UG Central Order,Tea,,,,,,,,,\nChamomile,,UG Central Order,Tea,,,,,,,,,\nGenmaicha,,UG Central Order,Tea,,,,,,,,,\nBlueberry Rooibos,,UG Central Order,Tea,,,,,,,,,\nLavender,,UG Central Order,Tea,,,,,,,,,\nAislaby Ceylon,,UG Central Order,Tea,,,,,,,,,\nMim Estate,,UG Central Order,Tea,,,,,,,,,\nPai Mu Tan,,UG Central Order,Tea,,,,,,,,,\nButterly Pea,,UG Central Order,Tea,,,,,,,,,\nLemongrass,,UG Central Order,Tea,,,,,,,,,\neuro cucumbers,,Sysco,Cooler,,,,,,,,,\ncold foam,,Sysco,Cooler,,,,,,,,,\nminced garlic,,Sysco,Cooler,,,,,,,,,\nhoney mustard,,Sysco,Cooler,,,,,,,,,\ncream cheese,,Sysco,Cooler,,,,,,,,,\nbacon,,Sysco,Cooler,,,,,,,,,\nlight cream cheese,,Sysco,Cooler,,,,,,,,,\nblueberry crumb,,Sysco,Cooler,,,,,,,,,\nblueberry banana,,Sysco,Cooler,,,,,,,,,\nbanana nut,,Sysco,Cooler,,,,,,,,,\ncorn,,Sysco,Cooler,,,,,,,,,\niced lemon,,Sysco,Cooler,,,,,,,,,\nchoc chip,,Sysco,Cooler,,,,,,,,,\ncinna muff,,Sysco,Cooler,,,,,,,,,\noat milk (6/cs),,Sysco,Cooler,,,,,,,,,\nalmond milk (12/cs),,Sysco,Cooler,,,,,,,,,\nchai (6/cs),,Sysco,Cooler,,,,,,,,,\norange juice (8/cs),,Sysco,Cooler,,,,,,,,,\nsalmon,,Sysco,Cooler,,,,,,,,,\ngrilled chix,,Sysco,Cooler,,,,,,,,,\nturkey,,Sysco,Cooler,,,,,,,,,\navocado pulp,,Sysco,Cooler,,,,,,,,,\nSALT,,Sysco,Canned/Dry Goods,,,,,,,,,\nFLOUR,,Sysco,Canned/Dry Goods,,,,,,,,,\njalapenos (4/cs),,Sysco,Canned/Dry Goods,,,,,,,,,\nsugar in the raw,,Sysco,Canned/Dry Goods,,,,,,,,,\nsugar packets,,Sysco,Canned/Dry Goods,,,,,,,,,\nsweet n low,,Sysco,Canned/Dry Goods,,,,,,,,,\nhot sauce packets,,Sysco,Canned/Dry Goods,,,,,,,,,\nequal,,Sysco,Canned/Dry Goods,,,,,,,,,\nsplenda,,Sysco,Canned/Dry Goods,,,,,,,,,\nsalt & pepper,,Sysco,Canned/Dry Goods,,,,,,,,,\ncapers,,Sysco,Canned/Dry Goods,,,,,,,,,\ngrape jelly,,Sysco,Canned/Dry Goods,,,,,,,,,\nstrawberry jelly,,Sysco,Canned/Dry Goods,,,,,,,,,\noyster crackers,,Sysco,Canned/Dry Goods,,,,,,,,,\ncaramel drizzle,,Sysco,Canned/Dry Goods,,,,,,,,,\nwhite distilled vinegar,,Sysco,Canned/Dry Goods,,,,,,,,,\nheinz,,Sysco,Canned/Dry Goods,,,,,,,,,\nfrappe mix,,PFG,Cooler,,,,,,,,,\npumpkin muffins,,PFG,Cooler,,,,,,,,,\nwhipped cream,,PFG,Cooler,,,,,,,,,\nsausage patty,,PFG,Cooler,,,,,,,,,\nbacon,,PFG,Cooler,,,,,,,,,\nchobani (blueberry),,PFG,Cooler,,,,,,,,,\nchobani (cherry),,PFG,Cooler,,,,,,,,,\napple juice (cs of 10),,PFG,Cooler,,,,,,,,,\norange juice 10oz containers,,PFG,Cooler,,,,,,,,,\nham (uncured) (2 hams/cs),,PFG,Cooler,,,,,,,,,\nhummus,,PFG,Cooler,,,,,,,,,\nmatch stick carrots,,PFG,Cooler,,,,,,,,,\npickles,,PFG,Cooler,,,,,,,,,\nspinach,,PFG,Cooler,,,,,,,,,\nTHURS little leaf,,PFG,Cooler,,,,,,,,,\ngreen leaf filet,,PFG,Cooler,,,,,,,,,\nbutter (4/cs),,PFG,Cooler,,,,,,,,,\nlemons,,PFG,Cooler,,,,,,,,,\nso delicious coconut milk (6/cs),,PFG,Cooler,,,,,,,,,\nsoy milk (12/cs),,PFG,Cooler,,,,,,,,,\nranch,,PFG,Dressings,,,,,,,,,\nhoney ginger,,PFG,Dressings,,,,,,,,,\nchianti italian,,PFG,Dressings,,,,,,,,,\ncaesar,,PFG,Dressings,,,,,,,,,\nmayo,,PFG,Dressings,,,,,,,,,\nhorseradish sauce,,PFG,Dressings,,,,,,,,,\nparmesan shaved,,PFG,Cheese,,,,,,,,,\nfeta,,PFG,Cheese,,,,,,,,,\ncheddar,,PFG,Cheese,,,,,,,,,\namerican,,PFG,Cheese,,,,,,,,,\nswiss,,PFG,Cheese,,,,,,,,,\nprovolone,,PFG,Cheese,,,,,,,,,\nmonterey jack,,PFG,Cheese,,,,,,,,,\ndrink trays,,PFG,Dry/Shelf,,,,,,,,,\nconfectionary sugar,,PFG,Dry/Shelf,,,,,,,,,\ncoconut oil,,PFG,Dry/Shelf,,,,,,,,,\nkalamata olives (4/cs),,PFG,Dry/Shelf,,,,,,,,,\ntuna (8/cs),,PFG,Dry/Shelf,,,,,,,,,\nolive oil (2/cs),,PFG,Dry/Shelf,,,,,,,,,\nbalsamic (2/cs),,PFG,Dry/Shelf,,,,,,,,,\nmanzanilla olives (4/cs),,PFG,Dry/Shelf,,,,,,,,,\noreo crumbles (4 bags/cs),,PFG,Dry/Shelf,,,,,,,,,\ndark amber syrup (6/cs),,PFG,Dry/Shelf,,,,,,,,,\nhoney (8/cs),,PFG,Dry/Shelf,,,,,,,,,\nrosemary (6/cs),,PFG,Dry/Shelf,,,,,,,,,\npeanut butter,,PFG,Dry/Shelf,,,,,,,,,\nsandwich bags (1),,PFG,Dry/Shelf,,,,,,,,,\nitalian seasoning,,PFG,Dry/Shelf,,,,,,,,,\ngarlic powder,,PFG,Dry/Shelf,,,,,,,,,\nparsley,,PFG,Dry/Shelf,,,,,,,,,\ndill,,PFG,Dry/Shelf,,,,,,,,,\nblack pepper,,PFG,Dry/Shelf,,,,,,,,,\ndijon,,PFG,Dry/Shelf,,,,,,,,,\nblack sesame seeds (6/cs),,PFG,Dry/Shelf,,,,,,,,,\nred pepper flakes (6/cs),,PFG,Dry/Shelf,,,,,,,,,\ndiet coke,,PFG,Dry/Shelf,,,,,,,,,\ncoke,,PFG,Dry/Shelf,,,,,,,,,\ncoffee filter,,PFG,Dry/Shelf,,,,,,,,,\ncleaner,,PFG,Dry/Shelf,,,,,,,,,\nsanding sugar (6 box/cs),,PFG,Dry/Shelf,,,,,,,,,\npan coating spray (6/box),,PFG,Dry/Shelf,,,,,,,,,\npesto (2/cs),,PFG,Frozen,,,,,,,,,\nfrzn strawberries (2 bag/cs),,PFG,Frozen,,,,,,,,,\nmango,,PFG,Frozen,,,,,,,,,\npineapple (2 bags/cs),,PFG,Frozen,,,,,,,,,\nblueberries,,PFG,Frozen,,,,,,,,,\npeaches (2 bag/cs),,PFG,Frozen,,,,,,,,,\nbanana,,PFG,Frozen,,,,,,,,,\nFRESH STRAWBERRIES (8/cs),,PFG,Produce,,,,,,,,,\ngreen peppers,,PFG,Produce,,,,,,,,,\ncelery,,PFG,Produce,,,,,,,,,\n5x6 tomatoes,,PFG,Produce,,,,,,,,,\nsprouts,,PFG,Produce,,,,,,,,,\ngrape tomatoes,,PFG,Produce,,,,,,,,,\nred bell peppers,,PFG,Produce,,,,,,,,,\nscallions,,PFG,Produce,,,,,,,,,\nred onions,,PFG,Produce,,,,,,,,,\ncukes,,PFG,Produce,,,,,,,,,\nVanilla,,PFG,Monin,,,,,,,,,\nCaramel,,PFG,Monin,,,,,,,,,\nCoconut,,PFG,Monin,,,,,,,,,\nHazelnut,,PFG,Monin,,,,,,,,,\nPeppermint,,PFG,Monin,,,,,,,,,\nRaspberry,,PFG,Monin,,,,,,,,,\nPeach,,PFG,Monin,,,,,,,,,\nStrawberry,,PFG,Monin,,,,,,,,,\nToasted Marshmallow,,PFG,Monin,,,,,,,,,\nSFV,,PFG,Monin,,,,,,,,,\nSFC,,PFG,Monin,,,,,,,,,\nPISTACHIO,,PFG,Monin,,,,,,,,,\nchipotle mayo,,PFG,Dressings,,,,,,,,,\nmedium powd,,Hill n Markes,Gloves,,,,,,,,,\nmed PF,,Hill n Markes,Gloves,,,,,,,,,\nlarge powd,,Hill n Markes,Gloves,,,,,,,,,\nlarge PF,,Hill n Markes,Gloves,,,,,,,,,\n12oz hot (logo),,Hill n Markes,Cups,,,,,,,,,\n16oz hot,,Hill n Markes,Cups,,,,,,,,,\n20oz hot,,Hill n Markes,Cups,,,,,,,,,\nhot lid,,Hill n Markes,Cups,,,,,,,,,\n16oz cold (logo),,Hill n Markes,Cups,,,,,,,,,\n24oz cold,,Hill n Markes,Cups,,,,,,,,,\ncold sip lid,,Hill n Markes,Cups,,,,,,,,,\njumbo straws,,Hill n Markes,Cups,,,,,,,,,\n4# bag,,Hill n Markes,Bags,,,,,,,,,\n8# bag,,Hill n Markes,Bags,,,,,,,,,\n25# bag,,Hill n Markes,Bags,,,,,,,,,\ntrash bags,,Hill n Markes,Bags,,,,,,,,,\nplastic bagel bag,,Hill n Markes,Bags,,,,,,,,,\nhandle dozen,,Hill n Markes,Bags,,,,,,,,,\ndrink trays,,Hill n Markes,Paper,,,,,,,,,\nnatural napkin,,Hill n Markes,Paper,,,,,,,,,\nbaking sheets,,Hill n Markes,Paper,,,,,,,,,\n8in prep wax paper,,Hill n Markes,Paper,,,,,,,,,\n15x10.75 BB deli wax paper,,Hill n Markes,Paper,,,,,,,,,\n18in/3000ft clear film,,Hill n Markes,Paper,,,,,,,,,\n1 gal chems,,Hill n Markes,Chems/Cleaning,,,,,,,,,\n5 gal chems,,Hill n Markes,Chems/Cleaning,,,,,,,,,\ngreen scrubbies,,Hill n Markes,Chems/Cleaning,,,,,,,,,\nmop heads,,Hill n Markes,Chems/Cleaning,,,,,,,,,\nbleach,,Hill n Markes,Chems/Cleaning,,,,,,,,,\nwindex,,Hill n Markes,Chems/Cleaning,,,,,,,,,\nbagel bar ink,,Hill n Markes,Line/Foh,,,,,,,,,\nbb paper (not thermal),,Hill n Markes,Line/Foh,,,,,,,,,\nreceipt paper (thermal),,Hill n Markes,Line/Foh,,,,,,,,,\nbox of coffee,,Hill n Markes,Line/Foh,,,,,,,,,\n9 in paper plate,,Hill n Markes,Line/Foh,,,,,,,,,\n6 in paper plate,,Hill n Markes,Line/Foh,,,,,,,,,\n2oz cc container (souffl\u00e9),,Hill n Markes,Line/Foh,,,,,,,,,\n2oz cc lid,,Hill n Markes,Line/Foh,,,,,,,,,\n8oz cc container,,Hill n Markes,Line/Foh,,,,,,,,,\n8oz cc lid,,Hill n Markes,Line/Foh,,,,,,,,,\nsalad clear 9x9 clamshell,,Hill n Markes,Line/Foh,,,,,,,,,\n6x6 paper clamshell,,Hill n Markes,Line/Foh,,,,,,,,,\nsoup 8oz + lid,,Hill n Markes,Line/Foh,,,,,,,,,\nsoup 12oz + lid,,Hill n Markes,Line/Foh,,,,,,,,,\nstoppers,,Hill n Markes,Line/Foh,,,,,,,,,\nsleeves,,Hill n Markes,Line/Foh,,,,,,,,,\nwood stir sticks,,Hill n Markes,Line/Foh,,,,,,,,,\ntwist ties,,Hill n Markes,Line/Foh,,,,,,,,,\nforks,,Hill n Markes,Line/Foh,,,,,,,,,\nspoons,,Hill n Markes,Line/Foh,,,,,,,,,\nknives,,Hill n Markes,Line/Foh,,,,,,,,,\n8oz hot cups,,Hill n Markes,Line/Foh,,,,,,,,,\n8oz hot lids,,Hill n Markes,Line/Foh,,,,,,,,,\nwater cups,,Hill n Markes,Line/Foh,,,,,,,,,\ndome lids,,Hill n Markes,Line/Foh,,,,,,,,,\nYEAST,,Dawn,Unsorted,,,,,,,,,\n50lb hummer no bromate,,Dawn,Unsorted,,,,,,,,,\n50lb pillsbury malt flour,,Dawn,Unsorted,,,,,,,,,\n50lb dark brown sugar,,Dawn,Unsorted,,,,,,,,,\ncaraway seeds,,Dawn,Unsorted,,,,,,,,,\n50lb reddi sponge,,Dawn,Unsorted,,,,,,,,,\n50lb purex salt,,Dawn,Unsorted,,,,,,,,,\n50lb cornmeal,,Dawn,Unsorted,,,,,,,,,\n50lb rye flour,,Dawn,Unsorted,,,,,,,,,\n50lb whole wheat stand. g,,Dawn,Unsorted,,,,,,,,,\n50lb oat bran flour,,Dawn,Unsorted,,,,,,,,,\n50lb rolled oats,,Dawn,Unsorted,,,,,,,,,\n40lb minced onion,,Dawn,Unsorted,,,,,,,,,\n50lb poppy seeds,,Dawn,Unsorted,,,,,,,,,\n50lb sesame seeds,,Dawn,Unsorted,,,,,,,,,\ngarlic,,Dawn,Unsorted,,,,,,,,,\ncocoa,,Dawn,Unsorted,,,,,,,,,\nking arthur flour (scone),,Dawn,Unsorted,,,,,,,,,\n30lb select raisins,,Dawn,Unsorted,,,,,,,,,\npecans,,Dawn,Unsorted,,,,,,,,,\nwalnuts,,Dawn,Unsorted,,,,,,,,,\ncinnamon,,Dawn,Unsorted,,,,,,,,,\nbaking powder,,Dawn,Unsorted,,,,,,,,,\nred sanding sugar,,Dawn,Unsorted,,,,,,,,,\ndried cranberries,,Dawn,Unsorted,,,,,,,,,\ndried blueberries,,Dawn,Unsorted,,,,,,,,,\ncaramel color,,Dawn,Unsorted,,,,,,,,,\nvanilla extract,,Dawn,Unsorted,,,,,,,,,\nwhite chocolate,,Dawn,Unsorted,,,,,,,,,\nmilk chocolate,,Dawn,Unsorted,,,,,,,,,\n80lb coarse pretzel salt,,Dawn,Unsorted,,,,,,,,,\nApple Juice,,Decrescente,Drinks,,,,,,,,,\nGrape Juice,,Decrescente,Drinks,,,,,,,,,\nFruit Punch,,Decrescente,Drinks,,,,,,,,,\nCranberry Juice,,Decrescente,Drinks,,,,,,,,,\nMexi Coke,,Decrescente,Drinks,,,,,,,,,\nRootbeer,,Decrescente,Drinks,,,,,,,,,\nBai Watermelon,,Decrescente,Drinks,,,,,,,,,\nBai Rasp Lem Lime,,Decrescente,Drinks,,,,,,,,,\nBai Clem,,Decrescente,Drinks,,,,,,,,,\nSaratoga Water,,Decrescente,Drinks,,,,,,,,,\nSparkling Water,,Decrescente,Drinks,,,,,,,,,\nOrig chips,,Decrescente,Chips,,,,,,,,,\nBBQ chips,,Decrescente,Chips,,,,,,,,,\nSalt n Vin chips,,Decrescente,Chips,,,,,,,,,\nBrazil,,Coffee Roaster,Coffee,,,,,,,,,\nMonsoon,,Coffee Roaster,Coffee,,,,,,,,,\nSumatra,,Coffee Roaster,Coffee,,,,,,,,,\nCosta,,Coffee Roaster,Coffee,,,,,,,,,\nFrench,,Coffee Roaster,Coffee,,,,,,,,,\nItalian,,Coffee Roaster,Coffee,,,,,,,,,\nColombia,,Coffee Roaster,Coffee,,,,,,,,,\nGuatemala,,Coffee Roaster,Coffee,,,,,,,,,\nNicaragua FTO,,Coffee Roaster,Coffee,,,,,,,,,\nUganda FTO,,Coffee Roaster,Coffee,,,,,,,,,\nSumatra SWP,,Coffee Roaster,Coffee,,,,,,,,,\nColombia SWP,,Coffee Roaster,Coffee,,,,,,,,,\n";
+
+// ---------- spreadsheet-style grids ----------
+const GS = {};
+let GCUR = null;
+const gstate = (id, def) => GS[id] || (GS[id] = Object.assign({ sort: null, dir: 1, f: {} }, def || {}));
+const ptInput = 'width:100%;font:inherit;padding:9px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;box-sizing:border-box;min-width:0';
+const fInput = 'width:100%;box-sizing:border-box;font:inherit;font-size:14px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit;min-width:0';
+const statHTML = it => !hasCount(it) ? '<span class="muted">—</span>' : needsOrder(it) ? '<span class="red bold">Below par</span>' : '<span class="green">OK</span>';
+
+function gridRows(g) {
+  const st = gstate(g.id); let rows = g.rows();
+  for (const c of g.cols) {
+    const f = st.f[c.key]; if (!f) continue;
+    if (c.filter === 'text') rows = rows.filter(r => String(c.text ? c.text(r) : c.val(r)).toLowerCase().includes(f.toLowerCase().trim()));
+    else if (c.filter === 'select') rows = rows.filter(r => c.match ? c.match(r, f) : String(c.val(r)) === f);
+  }
+  const sc = g.cols.find(c => c.key === st.sort);
+  if (sc) rows.sort((a, b) => {
+    const x = sc.val(a), y = sc.val(b);
+    const c = (typeof x === 'number' && typeof y === 'number') ? x - y : String(x).localeCompare(String(y), undefined, { sensitivity: 'base', numeric: true });
+    return (c || cmp(g.name(a), g.name(b))) * st.dir;
+  });
+  return rows;
+}
+function gridHead(g) {
+  const st = gstate(g.id);
+  const th = c => `<th style="text-align:${c.align || 'left'};padding:10px 8px;cursor:pointer;user-select:none;white-space:nowrap;${c.w ? `width:${c.w}` : ''}" data-act="gSort" data-k="${c.key}">${c.label} <span style="opacity:${st.sort === c.key ? 1 : .25}">${st.sort === c.key && st.dir < 0 ? '▼' : '▲'}</span></th>`;
+  const fl = c => {
+    const v = st.f[c.key] || '';
+    if (c.filter === 'text') return `<td><input style="${fInput}" type="search" placeholder="Filter…" data-gf="${c.key}" value="${esc(v)}"></td>`;
+    if (c.filter === 'select') return `<td><select style="${fInput}" data-gf="${c.key}"><option value="">All</option>${c.options().map(o => `<option value="${esc(o[0])}" ${String(o[0]) === v ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></td>`;
+    return '<td></td>';
+  };
+  return `<tr>${g.cols.map(th).join('')}</tr><tr>${g.cols.map(fl).join('')}</tr>`;
+}
+function gridBody(g) {
+  const rows = gridRows(g);
+  const cnt = $('#gCount'); if (cnt) cnt.textContent = `${rows.length} of ${g.total()} ${g.noun || 'items'}`;
+  if (!rows.length) return `<tr><td colspan="${g.cols.length}" class="muted" style="padding:24px;text-align:center">Nothing matches these filters.</td></tr>`;
+  return rows.map(r => `<tr class="${g.rowClass ? g.rowClass(r) : ''}" data-row="${g.rowId(r)}">${g.cols.map(c => `<td style="${c.align ? `text-align:${c.align};` : ''}">${c.cell(r)}</td>`).join('')}</tr>`).join('');
+}
+function gridView(g, { toolbar = '', maxH = 'calc(100dvh - 150px)' } = {}) {
+  GCUR = g; gstate(g.id, g.def);
+  return `<div style="position:relative;left:50%;transform:translateX(-50%);width:min(1100px,calc(100vw - 20px))">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 4px 8px"><span class="muted" id="gCount">${gridRows(g).length} of ${g.total()} ${g.noun || 'items'}</span><span style="display:flex;gap:8px">${toolbar}<button class="btn sm" data-act="gClear">Clear filters</button></span></div>
+  <div class="card" style="overflow:auto;max-height:${maxH}"><table id="gTable" style="border-collapse:collapse;width:100%;min-width:560px">
+  <thead id="gHead" style="position:sticky;top:0;background:var(--card);z-index:2;box-shadow:0 1px 0 var(--line)">${gridHead(g)}</thead><tbody id="gBody">${gridBody(g)}</tbody></table></div></div>`;
+}
+const gRefresh = (head) => { if (!GCUR) return; if (head) $('#gHead').innerHTML = gridHead(GCUR); $('#gBody').innerHTML = gridBody(GCUR); };
+actions.gSort = d => { const st = gstate(GCUR.id); if (st.sort === d.k) st.dir = -st.dir; else { st.sort = d.k; st.dir = 1; } gRefresh(true); };
+actions.gClear = () => { const st = gstate(GCUR.id); st.f = {}; gRefresh(true); };
+document.addEventListener('input', e => {
+  const i = e.target;
+  if (i.dataset && i.dataset.gf && GCUR) { gstate(GCUR.id).f[i.dataset.gf] = i.value; gRefresh(false); return; }
+  const k = i.dataset && i.dataset.pt; if (!k) return;
+  const it = itemById(i.dataset.id); if (!it) return;
+  if (k === 'name') it.name = i.value; else if (k === 'unit') it.unit = i.value.trim(); else if (k === 'type') it.foodType = i.value.trim();
+  else if (k === 'brand') it.brand = i.value.trim();
+  save();
+});
+document.addEventListener('change', e => {
+  const i = e.target;
+  if (i.dataset && i.dataset.gf && GCUR) { gstate(GCUR.id).f[i.dataset.gf] = i.value; gRefresh(false); return; }
+  const k = i.dataset && i.dataset.pt; if (!k) return;
+  const it = itemById(i.dataset.id); if (!it) return;
+  if (k === 'dist') it.supplier = i.value; else if (k === 'area') it.areaId = i.value;
+  save();
+});
+document.addEventListener('keydown', e => {
+  const i = e.target;
+  if (e.key === 'Enter' && i.dataset && i.dataset.pt && i.tagName === 'INPUT') {
+    e.preventDefault();
+    const col = $$(`input[data-pt="${i.dataset.pt}"]`); const n = col[col.indexOf(i) + 1];
+    if (n) { n.focus(); n.select(); n.scrollIntoView({ block: 'nearest' }); } else i.blur();
+  }
+});
+numHandlers.parEdit = (input, v) => { const it = itemById(input.dataset.id); if (it) { it.par = v; save(); } };
+numHandlers.caseEdit = (input, v) => { const it = itemById(input.dataset.id); if (it) { it.unitsPerCase = v; save(); } };
+
+// ---------- COUNT (grid) ----------
+const areaName = i => (areaById(i.areaId) || {}).name || '';
+const areaOpts = items => { const ids = [...new Set(items.map(i => i.areaId))]; return sortedAreas().filter(a => ids.includes(a.id)).map(a => [a.id, a.name]); };
+function countGrid(supplier) {
+  const start = S.countStart[supplier] || 0, last = latestCounts();
+  const lastOf = i => last[i.supplier + '|' + i.name];
+  const rows = () => { const arr = sortItems(activeItems().filter(i => i.supplier === supplier), 'custom'); return arr.sort((a, b) => ((areaById(a.areaId) || {}).sort - (areaById(b.areaId) || {}).sort) || 0); };
+  const done = i => start > 0 && wasCounted(i, start);
+  return { id: 'count|' + supplier, noun: 'items', rows, total: () => activeItems().filter(i => i.supplier === supplier).length, rowId: i => i.id, name: i => i.name,
+    rowClass: i => needsOrder(i) ? 'low' : '',
+    cols: [
+      { key: 'done', label: '✓', w: '84px', align: 'center', val: i => done(i) ? 0 : 1, filter: 'select', options: () => [['y', 'Counted'], ['n', 'Not counted']], match: (i, f) => (f === 'y') === done(i), cell: i => `<div class="chk ${done(i) ? 'on' : ''}" style="font-size:22px;color:${done(i) ? 'var(--ok)' : 'var(--muted)'}">${done(i) ? '✓' : '○'}</div>` },
+      { key: 'name', label: 'Item', val: i => i.name, filter: 'text', cell: i => `<div data-act="editItem" data-id="${i.id}" style="padding:8px;font-weight:600;cursor:pointer">${typeMark(i)} ${esc(i.name)}</div>` },
+      { key: 'area', label: 'Area', val: i => areaName(i), filter: 'select', options: () => areaOpts(activeItems().filter(i => i.supplier === supplier)), match: (i, f) => i.areaId === f, cell: i => `<span class="muted">${esc(areaName(i))}</span>` },
+      { key: 'last', label: 'Last count', val: i => lastOf(i) ? lastOf(i).date : 0, cell: i => { const l = lastOf(i); return l ? `<span class="muted" style="font-size:14px">${fmt(l.count)} ${esc(plural(l.unit, l.count))} · ${ago(l.date)}</span>` : ''; } },
+      { key: 'par', label: 'Par', val: i => i.par, align: 'center', cell: i => `<span>${fmt(i.par)} <span class="muted" style="font-size:14px">${esc(plural(countUnit(i), i.par))}</span></span>` },
+      { key: 'count', label: 'Count', val: i => hasCount(i) ? i.count : -1, align: 'center', cell: i => numBox(i.count, { kind: 'count', id: i.id, small: true, blank: !hasCount(i) }) },
+      { key: 'stat', label: 'Status', val: i => !hasCount(i) ? 0 : needsOrder(i) ? 2 : 1, filter: 'select', options: () => [['low', 'Below par'], ['ok', 'OK'], ['none', 'Not counted']], match: (i, f) => f === 'none' ? !hasCount(i) : f === 'low' ? needsOrder(i) : (hasCount(i) && !needsOrder(i)), cell: i => `<span class="stat">${statHTML(i)}</span>` },
+    ] };
+}
+views.count = supplier => {
+  const title = supplier || NO_DIST;
+  const scoped = activeItems().filter(i => i.supplier === supplier);
+  const days = orderDays(supplier);
+  const dueToday = days.includes(todayWeekday());
+  const p = progressInfo(supplier);
+  return `${topbar(title, { back: '#/', backLabel: 'Home', right: `<button class="iconbtn" data-act="addItemHere" data-supplier="${esc(supplier)}" aria-label="add item">＋</button><button class="iconbtn" data-act="countMenu" data-supplier="${esc(supplier)}" aria-label="more">⋯</button>` })}
+  ${supplier ? `<button class="daybar" data-act="orderDays" data-supplier="${esc(supplier)}">
+    <span style="font-size:24px">📅</span>
+    <span class="grow"><div class="l">Order days</div><div class="v">${esc(daysLabel(days))}</div></span>
+    ${dueToday ? '<span class="badge">Due today</span>' : ''}<span class="muted">›</span></button>` : ''}
+  ${scoped.length ? `<div class="card pad" id="progress" style="margin-bottom:10px">${progressHTML(p)}</div>${gridView(countGrid(supplier), { maxH: 'calc(100dvh - 330px)' })}` :
+    `<div class="card empty"><div class="big">🧺</div>No items for ${esc(title)} yet.<br><br><button class="btn primary" data-act="addItemHere" data-supplier="${esc(supplier)}">Add an item</button></div>`}
+  ${scoped.length ? `<div class="bottombar"><div><button class="btn primary block" data-act="finishCount" data-supplier="${esc(supplier)}">Finish Count</button></div></div>` : ''}`;
+};
+
+// ---------- ALL ITEMS (grid) ----------
+const itemsGrid = () => ({
+  id: 'items', noun: 'items', def: { f: { status: 'active' } }, name: i => i.name, rowId: i => i.id, total: () => S.items.length,
+  rows: () => [...S.items].sort((a, b) => (((areaById(a.areaId) || {}).sort || 0) - ((areaById(b.areaId) || {}).sort || 0)) || (a.sort - b.sort)),
+  rowClass: i => i.archived ? 'muted' : '',
+  cols: [
+    { key: 'name', label: 'Item', val: i => i.name, filter: 'text', cell: i => `<div style="display:flex;align-items:center;gap:2px"><input data-pt="name" data-id="${i.id}" value="${esc(i.name)}" autocomplete="off" style="${ptInput};font-weight:600"><button class="iconbtn" data-act="editItem" data-id="${i.id}" aria-label="details" style="flex:none">ⓘ</button></div>` },
+    { key: 'dist', label: 'Distributor', val: i => i.supplier, filter: 'select', options: () => [...distributorNames().map(d => [d, d]), ['__none', '(none)']], match: (i, f) => f === '__none' ? !i.supplier : i.supplier === f, cell: i => `<select data-pt="dist" data-id="${i.id}" style="${ptInput}"><option value="" ${i.supplier ? '' : 'selected'}>—</option>${distributorNames().map(d => `<option ${d === i.supplier ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>` },
+    { key: 'area', label: 'Area', val: i => areaName(i), filter: 'select', options: () => sortedAreas().map(a => [a.id, a.name]), match: (i, f) => i.areaId === f, cell: i => `<select data-pt="area" data-id="${i.id}" style="${ptInput}">${sortedAreas().map(a => `<option value="${a.id}" ${a.id === i.areaId ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>` },
+    { key: 'type', label: 'Type', val: i => i.foodType, filter: 'text', cell: i => `<input data-pt="type" data-id="${i.id}" value="${esc(i.foodType)}" placeholder="—" list="ptTypes" autocomplete="off" style="${ptInput}">` },
+    { key: 'brand', label: 'Brand', val: i => i.brand, filter: 'text', cell: i => `<input data-pt="brand" data-id="${i.id}" value="${esc(i.brand)}" placeholder="—" autocomplete="off" style="${ptInput}">` },
+    { key: 'par', label: 'Par', val: i => i.par, align: 'center', filter: 'select', options: () => [['blank', 'No par yet'], ['set', 'Has par']], match: (i, f) => f === 'blank' ? !i.par : !!i.par, cell: i => numBox(i.par, { kind: 'parEdit', id: i.id, small: true, blank: !i.par }) },
+    { key: 'unit', label: 'Unit', val: i => i.unit, filter: 'text', cell: i => `<input data-pt="unit" data-id="${i.id}" value="${esc(i.unit)}" placeholder="unit" autocomplete="off" autocapitalize="off" style="${ptInput}">` },
+    { key: 'status', label: 'Status', val: i => i.archived ? 1 : 0, filter: 'select', options: () => [['active', 'Active'], ['archived', 'Archived']], match: (i, f) => (f === 'archived') === !!i.archived, cell: i => i.archived ? 'Archived' : '' },
+  ] });
+views.items = () => {
+  if (ui.selecting || ui.reorder) return viewItemsList();
+  const types = [...new Set(S.items.map(i => i.foodType).filter(Boolean))];
+  return `${topbar('All Items', { back: '#/', backLabel: 'Home', right: `<button class="iconbtn" data-act="addItemHere" data-supplier="">＋</button><button class="iconbtn" data-act="manageMenu">⋯</button>` })}
+  <datalist id="ptTypes">${types.map(t => `<option value="${esc(t)}">`).join('')}</datalist>
+  ${gridView(itemsGrid())}`;
+};
+
+// ---------- ORDER SHEET LINES (grid) ----------
+function sheetGrid(s) {
+  return { id: 'sheet|' + s.id, noun: 'lines', name: l => l.itemName, rowId: l => l.id, total: () => s.lines.length, rows: () => [...s.lines].sort((a, b) => cmp(a.itemName, b.itemName)),
+    rowClass: l => l.entered ? 'done' : '',
+    cols: [
+      { key: 'entered', label: 'Done', w: '104px', align: 'center', val: l => l.entered ? 1 : 0, filter: 'select', options: () => [['y', 'Entered'], ['n', 'Not entered']], match: (l, f) => (f === 'y') === !!l.entered,
+        cell: l => `<button class="cbox ${l.entered ? 'on' : ''}" data-act="toggleLine" data-s="${s.id}" data-id="${l.id}" aria-label="entered">${l.entered ? '✓' : ''}</button>` },
+      { key: 'item', label: 'Item', val: l => l.itemName, filter: 'text', cell: l => `<div style="padding:8px;font-weight:600">${ui.editLines ? `<button class="iconbtn" style="color:var(--danger)" data-act="delLine" data-s="${s.id}" data-id="${l.id}">✕</button> ` : ''}${esc(l.itemName)}${l.itemNumber ? ` <span class="tiny muted">#${esc(l.itemNumber)}</span>` : ''}</div>` },
+      { key: 'qty', label: 'Qty', val: l => l.qty, align: 'center', cell: l => numBox(l.qty, { kind: 'lineQty', id: s.id + '|' + l.id, small: true }) },
+      { key: 'unit', label: 'Unit', val: l => l.unit, filter: 'text', cell: l => `<span class="unit">${esc(plural(l.unit, l.qty))}</span>` },
+      { key: 'detail', label: 'Detail', val: l => lineDetail(l), cell: l => `<span class="tiny muted" data-detail="${l.id}">${esc(lineDetail(l))}</span>` },
+    ] };
+}
+views.sheet = id => {
+  const s = S.sheets.find(x => x.id === id);
+  if (!s) return `${topbar('Order Sheet', { back: '#/sheets', backLabel: 'Sheets' })}<div class="card empty">That sheet no longer exists.</div>`;
+  const done = sheetEntered(s);
+  return `${topbar(s.supplier, { back: '#/sheets', backLabel: 'Sheets', right: `<button class="iconbtn" data-act="shareSheet" data-id="${s.id}" aria-label="share">⤴︎</button><button class="iconbtn" data-act="sheetMenu" data-id="${s.id}">⋯</button>` })}
+  <div class="card pad" id="sheetProg" style="margin-bottom:10px"><div class="bold ${sheetComplete(s) ? 'green' : ''}">${sheetComplete(s) ? 'All entered' : `${done} of ${s.lines.length} entered`}</div>
+    <div class="progress"><div style="width:${s.lines.length ? Math.round(done / s.lines.length * 100) : 0}%"></div></div></div>
+  ${gridView(sheetGrid(s), { maxH: 'calc(100dvh - 230px)' })}`;
+};
 
 
 </script>
