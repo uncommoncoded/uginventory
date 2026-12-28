@@ -710,6 +710,7 @@ function renderRoute(keepScroll) {
     ui.search = ''; ui.areaFilter = null; ui.distFilter = null; ui.reorder = false; ui.selecting = false; ui.selection = new Set(); ui.editLines = false;
     window.scrollTo(0, 0);
     if (r.name === 'count') startCountSession(r.arg);
+    if (r.name === 'store' && !(S.storeCountStart > 0)) { S.storeCountStart = Date.now(); save(); }
   } else if (keepScroll) window.scrollTo(0, y);
   lastRouteKey = key;
   document.body.classList.toggle('nostep', !S.prefs.stepper);
@@ -792,12 +793,14 @@ views.home = () => {
   return `${topbar('Inventory', { right: `<button class="iconbtn" data-act="addDistributor" aria-label="add distributor">＋</button><button class="iconbtn" data-act="settings" aria-label="settings">⚙︎</button>` })}
   ${(!isStandalone() && !S.prefs.hideInstall) ? `<div class="banner"><div>📲 <b>Tip:</b> in Safari tap the Share button, then <b>Add to Home Screen</b>. It opens like an app and your data is kept safe.</div><button data-act="hideInstall">Got it</button></div>` : ''}
   ${needBackup ? `<div class="banner"><div>💾 It’s been a while since your last backup. Settings → Back Up Data saves a copy.</div><button data-act="hideBackup">Later</button></div>` : ''}
+  ${homeCard({ href: '#/store', title: 'Store Inventory', sub: esc(storeSubtitle()), icon: '🏪', prominent: true })}
   ${due.length ? `<div class="section-title">Due today</div>${due.map(n => card(n, true)).join('')}` : ''}
   ${(others.length || unassigned) ? `<div class="section-title">${due.length ? 'Other distributors' : 'Distributors'}</div>${others.map(n => card(n, false)).join('')}${unassigned ? card('', false) : ''}` : ''}
   ${(!names.length && !unassigned) ? `<div class="card empty"><div class="big">☕</div>Tap <b>＋</b> to add a distributor, or open <b>All Items</b> to load sample data or import your items from a CSV file.</div>` : ''}
   <div class="section-title">More</div>
   ${homeCard({ href: '#/sheets', title: 'Order Sheets', sub: openSheets ? `${openSheets} open` : 'No open sheets', icon: '📋' })}
   ${homeCard({ href: '#/history', title: 'History', sub: S.records.length ? `${S.records.length} saved ${S.records.length === 1 ? 'count' : 'counts'} · monthly summary` : 'Counts are saved here when you finish one', icon: '🕘' })}
+  ${homeCard({ href: '#/prices', title: 'Prices & Delivery', sub: 'Compare distributors by price and next delivery', icon: '💲' })}
   ${homeCard({ href: '#/items', title: 'All Items', sub: 'Add, edit and organize your items', icon: '🗂️' })}`;
 };
 actions.hideInstall = () => { S.prefs.hideInstall = true; save(); rerender(); };
@@ -879,13 +882,14 @@ function updateRowMeta(it) {
   if (row) {
     row.classList.toggle('low', needsOrder(it));
     const chk = $('.chk', row);
-    const start = S.countStart[r.arg] || 0;
+    const start = r.name === 'store' ? (S.storeCountStart || 0) : (S.countStart[r.arg] || 0);
     const counted = start > 0 && wasCounted(it, start);
     if (chk) { chk.classList.toggle('on', counted); chk.textContent = counted ? '✓' : '○'; }
     const stt = $('.stat', row); if (stt) stt.innerHTML = statHTML(it);
   }
   const prog = $('#progress');
   if (prog && r.name === 'count') prog.innerHTML = progressHTML(progressInfo(r.arg));
+  if (prog && r.name === 'store') prog.innerHTML = progressHTML(storeProgress());
 }
 actions.step = d => {
   const it = itemById(d.id); if (!it) return;
@@ -1244,6 +1248,12 @@ function openOrderDays(supplier) {
       <div class="daygrid">${[1, 2, 3, 4, 5, 6, 7].map(n => `<button class="${d.days.includes(n) ? 'on' : ''}" data-act="toggleDay" data-s="${esc(supplier)}" data-n="${n}">${SHORT[n - 1]}</button>`).join('')}</div>
       <div class="seg"><button class="chip" data-act="setDays" data-s="${esc(supplier)}" data-v="weekdays">Weekdays</button><button class="chip" data-act="setDays" data-s="${esc(supplier)}" data-v="all">Every day</button><button class="chip" data-act="setDays" data-s="${esc(supplier)}" data-v="none" style="color:var(--danger)">Clear</button></div></div>
       <div class="ffoot">${d.days.length ? 'Orders on ' + [...d.days].sort((a, b) => a - b).map(x => DAYS[x - 1]).join(', ') + '.' : `Tap the days you place ${esc(supplier)}’s order. It shows up under “Due today” on those days.`}</div></div>
+    <div class="fgroup"><div class="ftitle">Delivery</div><div class="card">
+      <div class="daygrid">${[1, 2, 3, 4, 5, 6, 7].map(n => `<button class="${(d.deliv || []).includes(n) ? 'on' : ''}" data-act="toggleDeliv" data-s="${esc(supplier)}" data-n="${n}">${SHORT[n - 1]}</button>`).join('')}</div>
+      <div style="display:flex;gap:10px;align-items:center;padding:12px 16px;flex-wrap:wrap"><span>Order by</span>
+        <input type="time" value="${esc(d.cutoff || '14:00')}" data-cut="${esc(supplier)}" style="font:inherit;padding:8px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:inherit">
+        <select data-lead="${esc(supplier)}" style="font:inherit;padding:9px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:inherit">${[[0, 'the same day'], [1, 'the day before'], [2, '2 days before'], [3, '3 days before']].map(o => `<option value="${o[0]}" ${(d.lead == null ? 1 : d.lead) === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div></div>
+      <div class="ffoot">${nextDeliveryText(supplier)}</div></div>
     <div class="fgroup"><div class="ftitle">Color & icon</div><div class="card">${colorPickerHTML('distributor', supplier)}</div>
       <div class="ffoot">Used on the home screen, count rows, and order sheets.</div></div>`;
   });
@@ -1527,11 +1537,11 @@ function gridBody(g) {
   if (!rows.length) return `<tr><td colspan="${g.cols.length}" class="muted" style="padding:24px;text-align:center">Nothing matches these filters.</td></tr>`;
   return rows.map(r => `<tr class="${g.rowClass ? g.rowClass(r) : ''}" data-row="${g.rowId(r)}">${g.cols.map(c => `<td style="${c.align ? `text-align:${c.align};` : ''}">${c.cell(r)}</td>`).join('')}</tr>`).join('');
 }
-function gridView(g, { toolbar = '', maxH = 'calc(100dvh - 150px)' } = {}) {
+function gridView(g, { toolbar = '', maxH = 'calc(100dvh - 150px)', minW = 560 } = {}) {
   GCUR = g; gstate(g.id, g.def);
   return `<div style="position:relative;left:50%;transform:translateX(-50%);width:min(1100px,calc(100vw - 20px))">
   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 4px 8px"><span class="muted" id="gCount">${gridRows(g).length} of ${g.total()} ${g.noun || 'items'}</span><span style="display:flex;gap:8px">${toolbar}<button class="btn sm" data-act="gClear">Clear filters</button></span></div>
-  <div class="card" style="overflow:auto;max-height:${maxH}"><table id="gTable" style="border-collapse:collapse;width:100%;min-width:560px">
+  <div class="card" style="overflow:auto;max-height:${maxH}"><table id="gTable" style="border-collapse:collapse;width:100%;min-width:${minW}px">
   <thead id="gHead" style="position:sticky;top:0;background:var(--card);z-index:2;box-shadow:0 1px 0 var(--line)">${gridHead(g)}</thead><tbody id="gBody">${gridBody(g)}</tbody></table></div></div>`;
 }
 const gRefresh = (head) => { if (!GCUR) return; if (head) $('#gHead').innerHTML = gridHead(GCUR); $('#gBody').innerHTML = gridBody(GCUR); };
@@ -1548,7 +1558,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const i = e.target;
-  if (i.dataset && i.dataset.gf && GCUR) { gstate(GCUR.id).f[i.dataset.gf] = i.value; gRefresh(false); return; }
+  if (i.dataset && i.dataset.gf && GCUR) { if (i.tagName === 'SELECT') { gstate(GCUR.id).f[i.dataset.gf] = i.value; gRefresh(false); } return; }
   const k = i.dataset && i.dataset.pt; if (!k) return;
   const it = itemById(i.dataset.id); if (!it) return;
   if (k === 'dist') it.supplier = i.value; else if (k === 'area') it.areaId = i.value;
@@ -1634,6 +1644,8 @@ function sheetGrid(s) {
       { key: 'item', label: 'Item', val: l => l.itemName, filter: 'text', cell: l => `<div style="padding:8px;font-weight:600">${ui.editLines ? `<button class="iconbtn" style="color:var(--danger)" data-act="delLine" data-s="${s.id}" data-id="${l.id}">✕</button> ` : ''}${esc(l.itemName)}${l.itemNumber ? ` <span class="tiny muted">#${esc(l.itemNumber)}</span>` : ''}</div>` },
       { key: 'qty', label: 'Qty', val: l => l.qty, align: 'center', cell: l => numBox(l.qty, { kind: 'lineQty', id: s.id + '|' + l.id, small: true }) },
       { key: 'unit', label: 'Unit', val: l => l.unit, filter: 'text', cell: l => `<span class="unit">${esc(plural(l.unit, l.qty))}</span>` },
+      { key: 'price', label: 'Price', val: l => l.price || 0, align: 'right', cell: l => l.price ? esc(money(l.price)) : '' },
+      { key: 'total', label: 'Total', val: l => (l.price || 0) * l.qty, align: 'right', cell: l => l.price ? `<b>${esc(money(l.price * l.qty))}</b>` : '' },
       { key: 'detail', label: 'Detail', val: l => lineDetail(l), cell: l => `<span class="tiny muted" data-detail="${l.id}">${esc(lineDetail(l))}</span>` },
     ] };
 }
@@ -1644,8 +1656,213 @@ views.sheet = id => {
   return `${topbar(s.supplier, { back: '#/sheets', backLabel: 'Sheets', right: `<button class="iconbtn" data-act="shareSheet" data-id="${s.id}" aria-label="share">⤴︎</button><button class="iconbtn" data-act="sheetMenu" data-id="${s.id}">⋯</button>` })}
   <div class="card pad" id="sheetProg" style="margin-bottom:10px"><div class="bold ${sheetComplete(s) ? 'green' : ''}">${sheetComplete(s) ? 'All entered' : `${done} of ${s.lines.length} entered`}</div>
     <div class="progress"><div style="width:${s.lines.length ? Math.round(done / s.lines.length * 100) : 0}%"></div></div></div>
+  ${s.deliverOn ? `<div class="banner">🚚 Delivers ${esc(fmtDate(new Date(s.deliverOn)))}${s.total ? ` · estimated total ${esc(money(s.total))}` : ''}</div>` : ''}
   ${gridView(sheetGrid(s), { maxH: 'calc(100dvh - 230px)' })}`;
 };
+
+// ---------- prices, delivery, whole-store count, order review ----------
+const money = n => '$' + (+n).toFixed(2);
+const fmtDate = d => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+const fmtClock = hhmm => { const [h, m] = (hhmm || '14:00').split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+const unitPrice = (it, name) => ((it.prices || {})[name]) || 0;
+function nextDelivery(name, now = new Date()) {
+  const d = distributor(name); if (!d || !(d.deliv || []).length) return null;
+  const [hh, mm] = (d.cutoff || '14:00').split(':').map(Number), lead = d.lead == null ? 1 : d.lead;
+  for (let k = 0; k < 28; k++) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k);
+    if (!d.deliv.includes(day.getDay() + 1)) continue;
+    const by = new Date(day.getFullYear(), day.getMonth(), day.getDate() - lead, hh, mm);
+    if (by >= now) return { date: day, by };
+  }
+  return null;
+}
+function nextDeliveryText(name) {
+  const nd = nextDelivery(name);
+  if (!nd) return `Tap the days ${esc(name)} delivers and set the order cutoff to see the next delivery date.`;
+  return `If you order now, ${esc(name)} delivers ${fmtDate(nd.date)} (order by ${fmtDate(nd.by)} at ${fmtClock((distributor(name) || {}).cutoff)}).`;
+}
+actions.toggleDeliv = d => { const x = ensureDistributor(d.s), n = +d.n; x.deliv = (x.deliv || []).includes(n) ? x.deliv.filter(v => v !== n) : [...(x.deliv || []), n]; save(); paintSheets(); renderRoute(true); };
+document.addEventListener('change', e => {
+  const i = e.target;
+  if (i.dataset && i.dataset.cut) { ensureDistributor(i.dataset.cut).cutoff = i.value || '14:00'; save(); }
+  if (i.dataset && i.dataset.lead) { ensureDistributor(i.dataset.lead).lead = +i.value; save(); paintSheets(); }
+});
+function itemOptions(it) { // main first, then other priced distributors
+  const out = [];
+  if (it.supplier) out.push(it.supplier);
+  for (const k of Object.keys(it.prices || {})) if (it.prices[k] > 0 && !out.includes(k)) out.push(k);
+  return out;
+}
+function bestOption(it, pref) {
+  const opts = itemOptions(it).filter(n => unitPrice(it, n) > 0);
+  if (opts.length < 2) return it.supplier || (opts[0] || '');
+  const when = n => { const nd = nextDelivery(n); return nd ? nd.date.getTime() : Infinity; };
+  opts.sort((a, b) => pref === 'earliest' ? (when(a) - when(b)) || (unitPrice(it, a) - unitPrice(it, b)) : (unitPrice(it, a) - unitPrice(it, b)) || (when(a) - when(b)));
+  return opts[0];
+}
+
+// ----- whole-store count -----
+const storeItems = () => activeItems();
+const storeStart = () => S.storeCountStart || 0;
+function storeProgress() {
+  const all = storeItems(), st = storeStart();
+  return { total: all.length, counted: all.filter(i => st > 0 && wasCounted(i, st)).length, low: all.filter(needsOrder).length };
+}
+function storeSubtitle() {
+  if (!(storeStart() > 0)) return `Count everything by storage area · ${storeItems().length} items`;
+  const p = storeProgress(); return `Count in progress · ${p.counted} of ${p.total} counted`;
+}
+function storeGrid() {
+  const start = storeStart(), last = latestCounts();
+  const lastOf = i => last[i.supplier + '|' + i.name];
+  const done = i => start > 0 && wasCounted(i, start);
+  const rows = () => [...storeItems()].sort((a, b) => (((areaById(a.areaId) || {}).sort || 0) - ((areaById(b.areaId) || {}).sort || 0)) || (a.sort - b.sort) || cmp(a.name, b.name));
+  return { id: 'store', noun: 'items', rows, total: () => storeItems().length, rowId: i => i.id, name: i => i.name, rowClass: i => needsOrder(i) ? 'low' : '',
+    cols: [
+      { key: 'done', label: '✓', w: '84px', align: 'center', val: i => done(i) ? 0 : 1, filter: 'select', options: () => [['y', 'Counted'], ['n', 'Not counted']], match: (i, f) => (f === 'y') === done(i), cell: i => `<div class="chk ${done(i) ? 'on' : ''}" style="font-size:22px;color:${done(i) ? 'var(--ok)' : 'var(--muted)'}">${done(i) ? '✓' : '○'}</div>` },
+      { key: 'area', label: 'Area', val: i => areaName(i), filter: 'select', options: () => areaOpts(storeItems()), match: (i, f) => i.areaId === f, cell: i => `<span class="muted">${esc(areaName(i))}</span>` },
+      { key: 'name', label: 'Item', val: i => i.name, filter: 'text', cell: i => `<div data-act="editItem" data-id="${i.id}" style="padding:8px;font-weight:600;cursor:pointer">${typeMark(i)} ${esc(i.name)}</div>` },
+      { key: 'dist', label: 'Distributor', val: i => i.supplier, filter: 'select', options: () => distributorNames().map(d => [d, d]), match: (i, f) => i.supplier === f, cell: i => `<span class="muted">${esc(i.supplier)}</span>` },
+      { key: 'last', label: 'Last count', val: i => lastOf(i) ? lastOf(i).date : 0, cell: i => { const l = lastOf(i); return l ? `<span class="muted" style="font-size:14px">${fmt(l.count)} ${esc(plural(l.unit, l.count))} · ${ago(l.date)}</span>` : ''; } },
+      { key: 'par', label: 'Par', val: i => i.par, align: 'center', cell: i => `<span>${fmt(i.par)} <span class="muted" style="font-size:14px">${esc(plural(countUnit(i), i.par))}</span></span>` },
+      { key: 'count', label: 'Count', val: i => hasCount(i) ? i.count : -1, align: 'center', cell: i => numBox(i.count, { kind: 'count', id: i.id, small: true, blank: !hasCount(i) }) },
+      { key: 'stat', label: 'Status', val: i => !hasCount(i) ? 0 : needsOrder(i) ? 2 : 1, filter: 'select', options: () => [['low', 'Below par'], ['ok', 'OK'], ['none', 'Not counted']], match: (i, f) => f === 'none' ? !hasCount(i) : f === 'low' ? needsOrder(i) : (hasCount(i) && !needsOrder(i)), cell: i => `<span class="stat">${statHTML(i)}</span>` },
+    ] };
+}
+views.store = () => {
+  const p = storeProgress(), g = storeGrid(), st = gstate(g.id);
+  const areas = areaOpts(storeItems());
+  const chips = `<div class="chips" style="margin:0 0 10px"><button class="chip ${!st.f.area ? 'on' : ''}" data-act="storeArea" data-id="">All areas</button>${areas.map(a => `<button class="chip ${st.f.area === a[0] ? 'on' : ''}" data-act="storeArea" data-id="${a[0]}">${esc(a[1])}</button>`).join('')}</div>`;
+  return `${topbar('Store Inventory', { back: '#/', backLabel: 'Home', right: `<button class="iconbtn" data-act="addItemHere" data-supplier="">＋</button><button class="iconbtn" data-act="storeMenu">⋯</button>` })}
+  <div class="card pad" id="progress" style="margin-bottom:10px">${progressHTML(p)}</div>
+  ${chips}${gridView(g, { maxH: 'calc(100dvh - 360px)', minW: 760 })}
+  <div class="bottombar"><div><button class="btn primary block" data-act="finishStore">Finish Store Count</button></div></div>`;
+};
+actions.storeArea = d => { gstate('store').f.area = d.id || ''; rerender(); };
+actions.storeMenu = () => dialog({ title: 'Store Inventory', buttons: [
+  { label: 'Start Over (keep counts, restart progress)', fn: () => { S.storeCountStart = Date.now(); save(); rerender(); } },
+  { label: 'Clear All Counts…', role: 'danger', fn: () => clearCountsDialog(null) }] });
+actions.finishStore = () => {
+  const p = storeProgress(), buttons = [];
+  if (p.low > 0) buttons.push({ label: `Review Orders (${p.low} below par)`, role: 'primary', fn: () => { ui.review = null; go('#/review'); } });
+  buttons.push({ label: p.low > 0 ? 'Save Count Without Orders' : 'Save Count', role: p.low > 0 ? '' : 'primary', fn: () => { saveRecords(storeItems(), storeStart(), false); S.storeCountStart = 0; save(); toast('Count saved to History'); go('#/'); } });
+  dialog({ title: 'Finish store count?', message: `${p.total - p.counted} items not counted yet. ${p.low} items are below par.`, buttons });
+};
+
+// ----- order review (suggested split across distributors) -----
+const reviewState = () => ui.review || (ui.review = { pref: 'cheapest', choice: {} });
+function reviewItems() { const st = storeStart(); return storeItems().filter(i => needsOrder(i) && (st <= 0 || wasCounted(i, st))); }
+const chosenDist = it => { const r = reviewState(); return r.choice[it.id] !== undefined ? r.choice[it.id] : bestOption(it, r.pref); };
+function reviewSummary() {
+  const by = {};
+  for (const it of reviewItems()) {
+    const n = chosenDist(it), o = orderInfo(it), p = unitPrice(it, n);
+    const g = by[n] || (by[n] = { lines: 0, total: 0, unpriced: 0 });
+    g.lines++; if (p > 0) g.total += p * o.qty; else g.unpriced++;
+  }
+  return Object.keys(by).sort(cmp).map(n => ({ name: n, ...by[n], nd: nextDelivery(n) }));
+}
+function reviewSummaryHTML() {
+  const sum = reviewSummary(); const grand = sum.reduce((a, g) => a + g.total, 0);
+  return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:10px">${sum.map(g => `<div class="card pad"><div class="bold">${esc(g.name || NO_DIST)}</div>
+    <div class="muted" style="font-size:14px">${g.lines} ${g.lines === 1 ? 'line' : 'lines'}${g.total ? ` · ${esc(money(g.total))}` : ''}${g.unpriced ? ` · ${g.unpriced} unpriced` : ''}</div>
+    <div style="font-size:14px;margin-top:4px">${g.nd ? `🚚 ${esc(fmtDate(g.nd.date))}<br><span class="muted">order by ${esc(fmtDate(g.nd.by))} ${esc(fmtClock((distributor(g.name) || {}).cutoff))}</span>` : '<span class="muted">No delivery days set</span>'}</div></div>`).join('')}
+    <div class="card pad"><div class="bold">Estimated total</div><div style="font-size:22px;font-weight:700">${esc(money(grand))}</div><div class="muted" style="font-size:13px">priced lines only</div></div></div>`;
+}
+function reviewGrid() {
+  const dists = distributorNames();
+  const label = (it, n) => { const p = unitPrice(it, n), nd = nextDelivery(n); return `${n || NO_DIST} — ${p ? money(p) : 'no price'}${nd ? ' · ' + fmtDate(nd.date) : ''}`; };
+  const opts = it => { const pri = itemOptions(it); return [...pri, ...dists.filter(d => !pri.includes(d))]; };
+  return { id: 'review', noun: 'lines', rows: () => reviewItems().sort((a, b) => cmp(a.name, b.name)), total: () => reviewItems().length, rowId: i => i.id, name: i => i.name,
+    cols: [
+      { key: 'name', label: 'Item', val: i => i.name, filter: 'text', cell: i => `<div style="padding:8px;font-weight:600">${esc(i.name)}</div>` },
+      { key: 'need', label: 'Need', val: i => orderInfo(i).qty, align: 'center', cell: i => { const o = orderInfo(i); return `<b>${fmt(o.qty)}</b> <span class="muted">${esc(plural(o.unit, o.qty))}</span>`; } },
+      { key: 'dist', label: 'Order from', val: i => chosenDist(i), filter: 'select', options: () => dists.map(d => [d, d]), match: (i, f) => chosenDist(i) === f,
+        cell: i => `<select data-rv="${i.id}" style="${ptInput}">${opts(i).map(n => `<option value="${esc(n)}" ${n === chosenDist(i) ? 'selected' : ''}>${esc(label(i, n))}</option>`).join('')}</select>` },
+      { key: 'price', label: 'Price', val: i => unitPrice(i, chosenDist(i)), align: 'right', cell: i => unitPrice(i, chosenDist(i)) ? esc(money(unitPrice(i, chosenDist(i)))) : '<span class="muted">—</span>' },
+      { key: 'total', label: 'Total', val: i => unitPrice(i, chosenDist(i)) * orderInfo(i).qty, align: 'right', cell: i => unitPrice(i, chosenDist(i)) ? `<b>${esc(money(unitPrice(i, chosenDist(i)) * orderInfo(i).qty))}</b>` : '' },
+      { key: 'saves', label: 'Other options', val: i => itemOptions(i).length, cell: i => { const alt = itemOptions(i).filter(n => n !== chosenDist(i) && unitPrice(i, n) > 0); if (!alt.length) return ''; const cur = unitPrice(i, chosenDist(i)), q = orderInfo(i).qty; return alt.map(n => { const diff = (unitPrice(i, n) - cur) * q; return `<span class="tiny muted">${esc(n)} ${cur ? (diff < 0 ? `<span class="green">saves ${esc(money(-diff))}</span>` : `+${esc(money(diff))}`) : esc(money(unitPrice(i, n)))}</span>`; }).join('<br>'); } },
+    ] };
+}
+views.review = () => {
+  if (!reviewItems().length) return `${topbar('Review Orders', { back: '#/store', backLabel: 'Count' })}<div class="card empty"><div class="big">✅</div>Nothing is below par.</div>`;
+  const r = reviewState();
+  return `${topbar('Review Orders', { back: '#/store', backLabel: 'Count' })}
+  <div class="toolrow"><div class="chips grow"><span class="muted" style="align-self:center;margin-right:6px">Pick:</span>
+    <button class="chip ${r.pref === 'cheapest' ? 'on' : ''}" data-act="revPref" data-v="cheapest">Cheapest</button>
+    <button class="chip ${r.pref === 'earliest' ? 'on' : ''}" data-act="revPref" data-v="earliest">Earliest delivery</button></div>
+    <button class="btn sm" data-act="revReset">Reset choices</button></div>
+  <div id="revSummary">${reviewSummaryHTML()}</div>
+  ${gridView(reviewGrid(), { maxH: 'calc(100dvh - 420px)', minW: 760 })}
+  <div class="bottombar"><div><button class="btn primary block" data-act="revCreate">Create Order Sheets</button></div></div>`;
+};
+const revRefresh = () => { const el = $('#revSummary'); if (el) el.innerHTML = reviewSummaryHTML(); gRefresh(false); };
+actions.revPref = d => { reviewState().pref = d.v; rerender(); };
+actions.revReset = () => { reviewState().choice = {}; rerender(); };
+document.addEventListener('change', e => { const i = e.target; if (i.dataset && i.dataset.rv) { reviewState().choice[i.dataset.rv] = i.value; revRefresh(); } });
+actions.revCreate = () => {
+  const items = reviewItems(), groups = {};
+  for (const it of items) (groups[chosenDist(it)] = groups[chosenDist(it)] || []).push(it);
+  const created = [];
+  for (const name of Object.keys(groups).sort(cmp)) {
+    S.sheets = S.sheets.filter(s => !(s.supplier === (name || NO_DIST) && !s.lines.some(l => l.entered)));
+    const nd = nextDelivery(name);
+    const sheet = { id: uid(), supplier: name || NO_DIST, createdAt: Date.now(), lines: [], deliverOn: nd ? nd.date.getTime() : 0, total: 0 };
+    for (const it of groups[name]) {
+      const o = orderInfo(it), price = unitPrice(it, name);
+      sheet.lines.push({ id: uid(), itemName: it.name, unit: o.unit, qty: o.qty, entered: false, caseSize: it.unitsPerCase, baseUnit: it.unit, itemNumber: it.itemNumber, price });
+      if (price > 0) sheet.total += price * o.qty;
+    }
+    S.sheets.push(sheet); created.push(sheet);
+  }
+  saveRecords(storeItems(), storeStart(), true);
+  S.storeCountStart = 0; ui.review = null; save();
+  go(created.length === 1 ? `#/sheet/${created[0].id}` : '#/sheets');
+};
+
+// ----- prices & delivery (distributor comparison grid) -----
+function pricesGrid() {
+  const dists = distributorNames();
+  const best = it => { let b = '', bp = Infinity; for (const n of Object.keys(it.prices || {})) if (it.prices[n] > 0 && it.prices[n] < bp) { bp = it.prices[n]; b = n; } return { name: b, price: bp }; };
+  const priceCols = dists.map(n => ({ key: 'p:' + n, label: n, val: i => unitPrice(i, n) || 1e9, align: 'center', filter: 'select', options: () => [['has', 'Has price'], ['none', 'No price']], match: (i, f) => (f === 'has') === (unitPrice(i, n) > 0),
+    cell: i => `<input data-pp="${esc(n)}" data-id="${i.id}" inputmode="decimal" placeholder="—" value="${unitPrice(i, n) ? unitPrice(i, n) : ''}" autocomplete="off" style="${ptInput};text-align:center;${i.supplier === n ? 'font-weight:700;' : ''}${best(i).name === n && Object.keys(i.prices || {}).filter(k => i.prices[k] > 0).length > 1 ? 'color:var(--ok);' : ''}"${i.supplier === n ? ' title="main distributor"' : ''}>` }));
+  return { id: 'prices', noun: 'items', def: { sort: null }, rows: () => [...activeItems()].sort((a, b) => cmp(a.name, b.name)), total: () => activeItems().length, rowId: i => i.id, name: i => i.name,
+    cols: [
+      { key: 'name', label: 'Item', val: i => i.name, filter: 'text', cell: i => `<div style="padding:8px;font-weight:600">${esc(i.name)}</div>` },
+      { key: 'area', label: 'Area', val: i => areaName(i), filter: 'select', options: () => sortedAreas().map(a => [a.id, a.name]), match: (i, f) => i.areaId === f, cell: i => `<span class="muted">${esc(areaName(i))}</span>` },
+      { key: 'main', label: 'Main', val: i => i.supplier, filter: 'select', options: () => dists.map(d => [d, d]), match: (i, f) => i.supplier === f, cell: i => `<select data-pt="dist" data-id="${i.id}" style="${ptInput}"><option value="" ${i.supplier ? '' : 'selected'}>—</option>${dists.map(d => `<option ${d === i.supplier ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>` },
+      { key: 'per', label: 'Price per', val: i => i.ordersByCase ? 'case' : i.unit, cell: i => `<span class="muted" style="font-size:14px">${i.ordersByCase ? 'case' : esc(i.unit)}</span>` },
+      ...priceCols,
+      { key: 'best', label: 'Cheapest', val: i => best(i).name, cell: i => { const b = best(i); return `<span class="best green bold">${b.name ? esc(b.name) : ''}</span>`; } },
+    ] };
+}
+views.prices = () => {
+  const dists = distributorNames(), g = pricesGrid();
+  return `${topbar('Prices & Delivery', { back: '#/', backLabel: 'Home' })}
+  <div class="banner">Type what each distributor charges per case (or per unit if you order by the unit). Items can have prices from several distributors. The <b>Main</b> one is used unless the order review finds a better deal.</div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin:10px 0">${dists.map(n => { const nd = nextDelivery(n); return `<button class="card pad" style="border:0;text-align:left;font:inherit;color:inherit" data-act="orderDays" data-supplier="${esc(n)}"><div class="bold">${esc(n)}</div><div style="font-size:14px">${nd ? `🚚 ${esc(fmtDate(nd.date))}` : '<span class="muted">Set delivery days ›</span>'}</div>${nd ? `<div class="muted tiny">order by ${esc(fmtDate(nd.by))} ${esc(fmtClock((distributor(n) || {}).cutoff))}</div>` : ''}</button>`; }).join('')}</div>
+  ${gridView(g, { maxH: 'calc(100dvh - 120px)', minW: 560 + dists.length * 110 })}`;
+};
+document.addEventListener('input', e => {
+  const i = e.target; if (!(i.dataset && i.dataset.pp)) return;
+  const it = itemById(i.dataset.id); if (!it) return;
+  const v = parseFloat(i.value.replace(/[^0-9.]/g, ''));
+  it.prices = it.prices || {};
+  if (v > 0) it.prices[i.dataset.pp] = v; else delete it.prices[i.dataset.pp];
+  save();
+  const tr = i.closest('tr'), b = $('.best', tr);
+  const pr = Object.entries(it.prices).filter(e2 => e2[1] > 0).sort((a, c) => a[1] - c[1]);
+  if (b) b.textContent = pr.length ? pr[0][0] : '';
+  $$('input[data-pp]', tr).forEach(x => { x.style.color = (pr.length > 1 && pr[0][0] === x.dataset.pp) ? 'var(--ok)' : ''; });
+});
+document.addEventListener('keydown', e => {
+  const i = e.target;
+  if (e.key === 'Enter' && i.dataset && i.dataset.pp) {
+    e.preventDefault();
+    const col = $$(`input[data-pp="${CSS.escape(i.dataset.pp)}"]`); const n = col[col.indexOf(i) + 1];
+    if (n) { n.focus(); n.select(); n.scrollIntoView({ block: 'nearest' }); } else i.blur();
+  }
+});
 
 
 </script>
